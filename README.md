@@ -1,92 +1,121 @@
-| Supported Targets | ESP32-H4 | ESP32-P4 | ESP32-S2 | ESP32-S3 | ESP32-S31 |
-| ----------------- | -------- | -------- | -------- | -------- | --------- |
-
 # espanfd
 
-ESP32-S31 USB-CAN-FD gateway project. The first firmware baseline is Espressif's
-official `usb_twai_adapter` example, which exposes the S31 TWAI-FD controller
-through the `gs_usb` protocol.
+`espanfd` is an ESP32-S31 USB-CAN-FD gateway for the official
+ESP32-S31-Function-CoreBoard-1. It uses Espressif ESP-IDF, TinyUSB, the
+`gs_usb` protocol, and the S31 TWAI-FD controllers.
 
-## Current baseline
+The firmware provides:
 
-- Target: `esp32s31`
-- USB protocol: `gs_usb`
-- CAN-FD controller: TWAI-FD
-- Channel 0: TX `GPIO4` (J2 pin 32), RX `GPIO43` (J2 pin 17)
-- Channel 1: TX `GPIO44` (J2 pin 18), RX `GPIO45` (J2 pin 15)
-- Transceiver: external CAN-FD transceiver required
+- Two independent CAN-FD channels
+- USB device mode compatible with Linux SocketCAN `gs_usb`
+- Wi-Fi access point with a read-only maintenance page
+- Gigabit Ethernet through the onboard YT8531 PHY
+- DHCP address reporting over the serial log
+- HTTP status endpoint at `/api/status`
 
-Build and flash with ESP-IDF 6.3 or newer:
-
-```bash
-idf.py set-target esp32s31
-idf.py build
-idf.py -p COM110 flash
-```
-
-The read-only maintenance page is available at `http://192.168.4.1/`
-over the `espanfd-S31` Wi-Fi AP. On Ethernet, the board requests an IPv4
-address by DHCP and logs the maintenance URL once it receives an address.
-The onboard YT8531 uses GPIO5 for MDC, so keep the CAN RX line off GPIO5.
+The CAN controllers require external CAN-FD transceivers. The ESP32-S31 pins
+are logic-level TX/RX signals and are not CANH/CANL electrical bus signals.
 
 ## Hardware
 
-Connect each TWAI controller to a CAN-FD transceiver. The ESP32-S31 has CAN-FD
-controllers but does not provide CANH/CANL electrical signaling by itself.
+This project targets the `ESP32-S31-Function-CoreBoard-1` with the onboard
+YT8531 Ethernet PHY.
 
-This example turns an ESP chip into a USB-CAN adapter compatible with the Linux `gs_usb` driver. After flashing, the board appears on the host as a CAN network interface and forwards frames between USB and the TWAI bus. CAN FD is enabled on chips that support TWAI FD.
+| Channel | ESP TX | ESP RX | Board header |
+| --- | ---: | ---: | --- |
+| CAN 0 | GPIO4 | GPIO43 | J2 pin 32 / J2 pin 17 |
+| CAN 1 | GPIO44 | GPIO45 | J2 pin 18 / J2 pin 15 |
 
-## Hardware Required
+Connect each channel to its own CAN-FD transceiver. Connect the transceiver
+logic supply and ground according to its datasheet, then connect CANH, CANL,
+and the required bus termination resistors.
 
-- An ESP development board with USB device support and TWAI support.
-- A TWAI FD capable chip is required for CAN FD operation.
-- An external transceiver rated for CAN FD with ESP32-compatible logic levels.
-- A USB cable and jumper wires.
+The Ethernet PHY uses GPIO5 for MDC and GPIO6 for MDIO. Do not reuse GPIO5 for
+CAN. The board uses RGMII for the YT8531 connection, so the Ethernet pins are
+occupied by the board design.
 
-## Hardware Setup
+## Prerequisites
 
-Connect the ESP board to a TWAI transceiver:
+- ESP32-S31-Function-CoreBoard-1
+- ESP-IDF 6.3 or newer with the `esp32s31` target tools installed
+- USB cable connected to the board's USB Serial/JTAG port
+- A CAN-FD transceiver for each enabled channel
 
-```
-ESP Pin       Transceiver    TWAI Bus
--------       -----------    --------
-GPIO4 (TX) -> CTX
-GPIO43 (RX) <- CRX
-GND        -> GND
-              TWAI_H      -> TWAI_H
-              TWAI_L      -> TWAI_L
-```
+The repository was built and flashed with Espressif's ESP-IDF master branch
+containing the `esp32s31` target. For a local ESP-IDF checkout:
 
-## Configure the Project
-
-The example uses the following defaults:
-
-Use the channel pin assignments above for TX and RX. Each channel needs its
-own CAN-FD transceiver and can be configured separately by the USB host.
-To change the pin assignments, edit [candlelight_main.c](main/candlelight_main.c).
-
-## Build and Flash
-
-```bash
-idf.py -p PORT flash monitor
+```powershell
+git clone https://github.com/espressif/esp-idf.git D:\env\esp-idf
+cd D:\env\esp-idf
+cmd /c install.bat esp32s31
 ```
 
-## Use on Linux
+Activate the environment in each new terminal:
 
-After plugging the board into a Linux host via the chip's native USB device port, confirm the device enumerates (OpenMoko candleLight VID/PID so the in-tree `gs_usb` driver binds):
+```powershell
+cmd /c D:\env\esp-idf\export.bat
+```
+
+## Build
+
+Clone this repository and select the S31 target:
+
+```powershell
+git clone https://github.com/wentywenty/espanfd.git D:\GitHub\espanfd
+cd D:\GitHub\espanfd
+cmd /c "call D:\env\esp-idf\export.bat && idf.py set-target esp32s31"
+```
+
+Build the firmware:
+
+```powershell
+cmd /c "call D:\env\esp-idf\export.bat && idf.py build"
+```
+
+The application image is generated at `build/usb_twai_adapter.bin`.
+
+## Flash
+
+Replace `COM110` with the port assigned by Windows or Linux:
+
+```powershell
+cmd /c "call D:\env\esp-idf\export.bat && idf.py -p COM110 flash"
+```
+
+To flash and view the serial log in one command:
+
+```powershell
+cmd /c "call D:\env\esp-idf\export.bat && idf.py -p COM110 flash monitor"
+```
+
+The firmware can also be flashed directly with `esptool` using the generated
+`build/flash_args` file:
+
+```powershell
+cd build
+python -m esptool --chip esp32s31 --port COM110 write-flash "@flash_args"
+```
+
+## USB-CAN-FD
+
+The device identifies as the OpenMoko-compatible `gs_usb` device
+`VID:PID 1d50:606f`. On Linux, install the SocketCAN utilities and confirm
+that both channels are present:
 
 ```bash
 lsusb
-# Bus 001 Device 011: ID 1d50:606f OpenMoko, Inc. Geschwister Schneider CAN adapter
-```
-
-Then check that a CAN interface appears:
-
-```bash
 ip link show
 ```
 
-Bring the interface up, then use standard SocketCAN tools:
+Configure channel 0 for classic CAN:
+
+```bash
+sudo ip link set can0 up type can bitrate 500000
+candump can0
+```
+
+Configure channel 0 for CAN-FD with a 500 kbit/s arbitration phase and a
+2 Mbit/s data phase:
 
 ```bash
 sudo ip link set can0 up type can bitrate 500000 dbitrate 2000000 fd on
@@ -94,32 +123,61 @@ candump can0
 cansend can0 123##1DEADBEEF
 ```
 
-For classic CAN only, omit the FD options:
+Channel 1 is exposed as `can1` by SocketCAN and uses the same commands:
 
 ```bash
-sudo ip link set can0 up type can bitrate 500000
+sudo ip link set can1 up type can bitrate 500000 dbitrate 2000000 fd on
+candump can1
 ```
 
-Monitor CAN frames transaction:
-
-```bash
-candump can0 -ex
-```
-
-Which should print the frames you have send or received like (where TX/RX shows directions):
-```
-~$ candump can0 -ex
-    can0  TX B -  123  [04]  DE AD BE EF
-    can0  RX - -  0B7  [04]  60 88 DE 53
-    can0  RX - -  09D  [16]  8B A9 E4 1E 2E 07 13 58 8B A9 E4 1E 2E 07 13 58
-```
-
-Or monitor transactions from `wireshark`, it will show both send and echo frames:
-
-![Wireshark CAN0 capture](wireshark_can0_snap.png)
-
-Bring the interface down when finished:
+Stop the interfaces when finished:
 
 ```bash
 sudo ip link set can0 down
+sudo ip link set can1 down
 ```
+
+The Windows USB device enumerates as a USB serial/debug device unless a
+third-party `gs_usb` driver is installed. Linux SocketCAN is the current
+reference host environment for the USB-CAN interface.
+
+## Web maintenance page
+
+The firmware starts a Wi-Fi access point:
+
+```text
+SSID: espanfd-S31
+Password: espanfd123
+Address: http://192.168.4.1/
+```
+
+The page refreshes the gateway status once per second. The JSON endpoint is:
+
+```text
+http://192.168.4.1/api/status
+```
+
+When an Ethernet cable is connected, the YT8531 interface requests an IPv4
+address through DHCP. The serial log prints the address in this form:
+
+```text
+Ethernet maintenance: http://10.0.0.25/
+```
+
+Use that address to open the same maintenance page over the wired network.
+
+## Project layout
+
+| Path | Purpose |
+| --- | --- |
+| `main/gs_usb.c` | USB control requests and multi-channel frame parsing |
+| `main/candlelight_twai.c` | Two TWAI-FD controller instances and USB replies |
+| `main/ethernet.c` | YT8531 RGMII and DHCP setup |
+| `main/web_server.c` | Wi-Fi AP and HTTP maintenance page |
+| `sdkconfig.defaults` | ESP-IDF project defaults |
+
+## License
+
+The firmware code follows the Apache-2.0 licensing used by the Espressif
+source example on which the USB-CAN-FD implementation is based.
+
