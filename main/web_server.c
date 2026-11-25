@@ -58,10 +58,10 @@ esp_err_t espanfd_web_start(void)
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
     wifi_config_t ap = {
         .ap = {
-            .ssid = "espanfd-S31",
-            .ssid_len = 11,
+            .ssid = "RoboParty",
+            .ssid_len = 9,
             .channel = 1,
-            .password = "espanfd123",
+            .password = "jujujuju",
             .max_connection = 4,
             .authmode = WIFI_AUTH_WPA2_PSK,
         },
@@ -77,6 +77,6 @@ esp_err_t espanfd_web_start(void)
     httpd_uri_t status_uri = {.uri = "/api/status", .method = HTTP_GET, .handler = status_handler};
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &index_uri));
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &status_uri));
-    ESP_LOGI(TAG, "Web UI ready at http://192.168.4.1/");
+    ESP_LOGI(TAG, "Wi-Fi AP RoboParty ready at http://192.168.4.1/");
     return ESP_OK;
 }

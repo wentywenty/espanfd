@@ -146,8 +146,8 @@ reference host environment for the USB-CAN interface.
 The firmware starts a Wi-Fi access point:
 
 ```text
-SSID: espanfd-S31
-Password: espanfd123
+SSID: RoboParty
+Password: jujujuju
 Address: http://192.168.4.1/
 ```
 
