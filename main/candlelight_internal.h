@@ -46,4 +46,5 @@ esp_err_t candlelight_init_usb(void);
 esp_err_t candlelight_twai_init(void);
 esp_err_t candlelight_twai_init_and_start(adapter_ctx_t *ctx);
 void candlelight_twai_send_frame(adapter_ctx_t *ctx, const struct gs_host_frame *wire);
+esp_err_t candlelight_twai_start_default(adapter_ctx_t *ctx);
 void candlelight_twai_stop_and_delete(adapter_ctx_t *ctx);

@@ -7,6 +7,7 @@
 #include "candlelight_internal.h"
 #include "web_server.h"
 #include "ethernet.h"
+#include "ethernet_bridge.h"
 #include "esp_log.h"
 #include "esp_event.h"
 #include "esp_netif.h"
@@ -28,5 +29,6 @@ void app_main(void)
     if (ethernet_err != ESP_OK) {
         ESP_LOGE(CANDLELIGHT_TAG, "Ethernet startup failed: %s", esp_err_to_name(ethernet_err));
     }
+    ESP_ERROR_CHECK(espanfd_ethernet_bridge_start());
     // just return the main task, the tinyusb task already there handling.
 }

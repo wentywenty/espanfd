@@ -173,6 +173,18 @@ Ethernet maintenance: http://10.0.0.25/
 
 Use that address to open the same maintenance page over the wired network.
 
+## Ethernet to CAN test bridge
+
+The firmware also accepts classic CAN frames over UDP port `3333`. The UDP
+payload is a packed `gs_host_frame` from `main/gs_usb.h`. Set `channel` to `0`
+or `1`, set `can_id`, `can_dlc`, and the first eight bytes of `data`, then send
+the packet to the board's Ethernet IP address. This path starts the selected
+channel at 500 kbit/s on first use and is intended for VP230 testing.
+
+The current bridge rejects frames with the CAN-FD flag because VP230 is a
+classic CAN transceiver. CAN-FD Ethernet forwarding will be enabled after the
+transceivers are replaced with CAN-FD parts.
+
 ## Project layout
 
 | Path | Purpose |

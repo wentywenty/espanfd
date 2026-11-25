@@ -222,6 +222,15 @@ void candlelight_twai_send_frame(adapter_ctx_t *ctx, const struct gs_host_frame 
     }
 }
 
+esp_err_t candlelight_twai_start_default(adapter_ctx_t *ctx)
+{
+    ctx->requested_bittiming = (struct gs_device_bittiming){
+        .prop_seg = 69, .phase_seg1 = 70, .phase_seg2 = 20, .sjw = 10, .brp = 1,
+    };
+    ctx->requested_mode = (struct gs_device_mode){.mode = GS_CAN_MODE_START, .flags = 0};
+    return candlelight_twai_init_and_start(ctx);
+}
+
 esp_err_t candlelight_twai_init_and_start(adapter_ctx_t *ctx)
 {
     esp_err_t ret = ESP_OK;
