@@ -143,22 +143,29 @@ reference host environment for the USB-CAN interface.
 
 ## Web maintenance page
 
-The firmware starts a Wi-Fi access point:
+The firmware connects to an existing Wi-Fi network as a station:
 
 ```text
 SSID: RoboParty
 Password: jujujuju
-Address: http://192.168.4.1/
+Address: DHCP address printed in the serial log
 ```
 
 The page refreshes the gateway status once per second. The JSON endpoint is:
 
 ```text
-http://192.168.4.1/api/status
+http://<wifi-dhcp-address>/api/status
 ```
 
-When an Ethernet cable is connected, the YT8531 interface requests an IPv4
-address through DHCP. The serial log prints the address in this form:
+When Wi-Fi connects, the station requests an IPv4 address through DHCP. The
+serial log prints the address in this form:
+
+```text
+Wi-Fi maintenance: http://10.0.0.25/
+```
+
+When an Ethernet cable is connected, the YT8531 interface also requests an
+IPv4 address through DHCP. The serial log prints the address in this form:
 
 ```text
 Ethernet maintenance: http://10.0.0.25/

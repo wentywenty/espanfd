@@ -11,6 +11,12 @@
 
 static const char *TAG = "espanfd_web";
 
+static void wifi_ip_handler(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    const ip_event_got_ip_t *event = data;
+    ESP_LOGI(TAG, "Wi-Fi maintenance: http://" IPSTR "/", IP2STR(&event->ip_info.ip));
+}
+
 static esp_err_t index_handler(httpd_req_t *req)
 {
     static const char page[] =
@@ -52,23 +58,22 @@ static esp_err_t status_handler(httpd_req_t *req)
 esp_err_t espanfd_web_start(void)
 {
     ESP_ERROR_CHECK(nvs_flash_init());
-    esp_netif_create_default_wifi_ap();
+    esp_netif_create_default_wifi_sta();
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
-    wifi_config_t ap = {
-        .ap = {
+    wifi_config_t station = {
+        .sta = {
             .ssid = "RoboParty",
-            .ssid_len = 9,
-            .channel = 1,
             .password = "jujujuju",
-            .max_connection = 4,
-            .authmode = WIFI_AUTH_WPA2_PSK,
+            .threshold.authmode = WIFI_AUTH_WPA2_PSK,
         },
     };
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_ip_handler, NULL));
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &station));
     ESP_ERROR_CHECK(esp_wifi_start());
+    ESP_ERROR_CHECK(esp_wifi_connect());
 
     httpd_config_t http_cfg = HTTPD_DEFAULT_CONFIG();
     httpd_handle_t server = NULL;
@@ -77,6 +82,6 @@ esp_err_t espanfd_web_start(void)
     httpd_uri_t status_uri = {.uri = "/api/status", .method = HTTP_GET, .handler = status_handler};
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &index_uri));
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &status_uri));
-    ESP_LOGI(TAG, "Wi-Fi AP RoboParty ready at http://192.168.4.1/");
+    ESP_LOGI(TAG, "Wi-Fi STA connecting to RoboParty");
     return ESP_OK;
 }
