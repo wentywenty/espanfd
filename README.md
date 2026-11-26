@@ -8,7 +8,7 @@ The firmware provides:
 
 - Two independent CAN-FD channels
 - USB device mode compatible with Linux SocketCAN `gs_usb`
-- Wi-Fi access point with a read-only maintenance page
+- Wi-Fi station connection to the RoboParty network with a read-only maintenance page
 - Gigabit Ethernet through the onboard YT8531 PHY
 - DHCP address reporting over the serial log
 - HTTP status endpoint at `/api/status`
@@ -98,7 +98,8 @@ python -m esptool --chip esp32s31 --port COM110 write-flash "@flash_args"
 
 ## USB-CAN-FD
 
-The USB device also exposes a CDC-ACM maintenance port. On Linux, find the
+The USB device is a composite device with `gs_usb` and a CDC-ACM maintenance
+port. On Linux, find the CDC port
 port under `/dev/serial/by-id/` or `/dev/ttyACM*`. Open it in a serial
 terminal and send `status` followed by Enter to read the Wi-Fi and Ethernet
 IPv4 addresses and the enable state of CAN0 and CAN1.
@@ -142,9 +143,9 @@ sudo ip link set can0 down
 sudo ip link set can1 down
 ```
 
-The Windows USB device enumerates as a USB serial/debug device unless a
-third-party `gs_usb` driver is installed. Linux SocketCAN is the current
-reference host environment for the USB-CAN interface.
+The Linux USB device exposes two SocketCAN interfaces and one CDC maintenance
+port. The CDC port accepts the `status` command and returns the Wi-Fi address,
+Ethernet address, and CAN channel states.
 
 ## Web maintenance page
 
@@ -197,7 +198,7 @@ transceivers are replaced with CAN-FD parts.
 | `main/gs_usb.c` | USB control requests and multi-channel frame parsing |
 | `main/candlelight_twai.c` | Two TWAI-FD controller instances and USB replies |
 | `main/ethernet.c` | YT8531 RGMII and DHCP setup |
-| `main/web_server.c` | Wi-Fi AP and HTTP maintenance page |
+| `main/web_server.c` | Wi-Fi station and HTTP maintenance page |
 | `sdkconfig.defaults` | ESP-IDF project defaults |
 
 ## License
