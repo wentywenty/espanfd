@@ -11,13 +11,26 @@
 #include "esp_timer.h"
 #include "tinyusb.h"
 #include "tinyusb_default_config.h"
+#include "tinyusb_cdc_acm.h"
+#include "esp_netif.h"
+#include <stdio.h>
+#include <string.h>
 
-#define TUSB_DESC_TOTAL_LEN    (TUD_CONFIG_DESC_LEN + TUD_VENDOR_DESC_LEN)
+#define TUSB_DESC_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_VENDOR_DESC_LEN + TUD_CDC_DESC_LEN)
+
+enum {
+    ITF_NUM_CDC_CONTROL = 1,
+    ITF_NUM_CDC_DATA,
+    ITF_NUM_TOTAL,
+};
 
 // gs_usb driver endpoints
 enum {
     EDPT_VENDOR_OUT = 0x02,
     EDPT_VENDOR_IN = 0x81,
+    EDPT_CDC_NOTIFICATION = 0x83,
+    EDPT_CDC_OUT = 0x04,
+    EDPT_CDC_IN = 0x84,
 };
 
 static struct gs_host_config host_config;
@@ -36,13 +49,13 @@ static const tusb_desc_device_t s_device_desc = {
     .bLength = sizeof(s_device_desc),
     .bDescriptorType = TUSB_DESC_DEVICE,
     .bcdUSB = 0x0200,
-    .bDeviceClass = 0x00,
-    .bDeviceSubClass = 0x00,
-    .bDeviceProtocol = 0x00,
+    .bDeviceClass = TUSB_CLASS_MISC,
+    .bDeviceSubClass = MISC_SUBCLASS_COMMON,
+    .bDeviceProtocol = MISC_PROTOCOL_IAD,
     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
     .idVendor = 0x1D50,
     .idProduct = 0x606F,
-    .bcdDevice = 0x0100,
+    .bcdDevice = 0x0101,
     .iManufacturer = 0x01,
     .iProduct = 0x02,
     .iSerialNumber = 0x03,
@@ -54,6 +67,7 @@ static const char *s_string_desc[] = {
     "Espressif System (SH).",               // 1: Manufacturer
     "TWAI based CandleLight CANFD",         // 2: Product
     "260715",                               // 3: Serial
+    "espanfd Maintenance",                   // 4: CDC
 };
 
 static const uint8_t s_vendor_fs_config_desc[] = {
@@ -62,6 +76,7 @@ static const uint8_t s_vendor_fs_config_desc[] = {
 
     // Interface number, string index, EP Out & EP In address, EP size
     TUD_VENDOR_DESCRIPTOR(ITF_NUM_VENDOR, 0, EDPT_VENDOR_OUT, EDPT_VENDOR_IN, 64),
+    TUD_CDC_DESCRIPTOR(ITF_NUM_CDC_CONTROL, 4, EDPT_CDC_NOTIFICATION, 16, EDPT_CDC_OUT, EDPT_CDC_IN, 64),
 };
 
 #if (TUD_OPT_HIGH_SPEED)
@@ -71,6 +86,7 @@ static const uint8_t s_vendor_hs_config_desc[] = {
 
     // Interface number, string index, EP Out & EP In address, EP size
     TUD_VENDOR_DESCRIPTOR(ITF_NUM_VENDOR, 0, EDPT_VENDOR_OUT, EDPT_VENDOR_IN, 512),
+    TUD_CDC_DESCRIPTOR(ITF_NUM_CDC_CONTROL, 4, EDPT_CDC_NOTIFICATION, 16, EDPT_CDC_OUT, EDPT_CDC_IN, 512),
 };
 #endif // TUD_OPT_HIGH_SPEED
 
@@ -110,7 +126,8 @@ static void timing_const_twai_to_gs(struct can_bt_const *bt_const, const twai_ti
 bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_request_t const *request)
 {
     if (request->bmRequestType_bit.type != TUSB_REQ_TYPE_VENDOR ||
-            request->bmRequestType_bit.recipient != TUSB_REQ_RCPT_INTERFACE) {
+            request->bmRequestType_bit.recipient != TUSB_REQ_RCPT_INTERFACE ||
+            request->wIndex != ITF_NUM_VENDOR) {
         return false;
     }
 
@@ -266,6 +283,55 @@ void candlelight_fetch_hw_caps(void)
 #endif
 }
 
+static void maintenance_rx(int itf, cdcacm_event_t *event)
+{
+    static char command[16];
+    static size_t used;
+    static bool overflow;
+    uint8_t input[64];
+    size_t length;
+
+    while (tinyusb_cdcacm_read(itf, input, sizeof(input), &length) == ESP_OK && length) {
+        for (size_t i = 0; i < length; i++) {
+            if (input[i] != '\r' && input[i] != '\n') {
+                if (used < sizeof(command) - 1) {
+                    command[used++] = input[i];
+                } else {
+                    overflow = true;
+                }
+                continue;
+            }
+            if (!used) {
+                continue;
+            }
+            command[used] = '\0';
+            char reply[192];
+            if (!overflow && used == sizeof("status") - 1 &&
+                memcmp(command, "status", sizeof("status") - 1) == 0) {
+                esp_netif_ip_info_t wifi = {0}, ethernet = {0};
+                esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+                esp_netif_t *eth = esp_netif_get_handle_from_ifkey("ETH_DEF");
+                if (sta && esp_netif_is_netif_up(sta)) {
+                    esp_netif_get_ip_info(sta, &wifi);
+                }
+                if (eth && esp_netif_is_netif_up(eth)) {
+                    esp_netif_get_ip_info(eth, &ethernet);
+                }
+                snprintf(reply, sizeof(reply), "Wi-Fi " IPSTR "\r\nEthernet " IPSTR
+                         "\r\nCAN0 %s\r\nCAN1 %s\r\n", IP2STR(&wifi.ip), IP2STR(&ethernet.ip),
+                         atomic_load(&g_channels[0].active) ? "enabled" : "stopped",
+                         atomic_load(&g_channels[1].active) ? "enabled" : "stopped");
+            } else {
+                snprintf(reply, sizeof(reply), "Available command: status\r\n");
+            }
+            used = 0;
+            overflow = false;
+            tinyusb_cdcacm_write_queue(itf, (const uint8_t *)reply, strlen(reply));
+            tinyusb_cdcacm_write_flush(itf, 0);
+        }
+    }
+}
+
 esp_err_t candlelight_init_usb(void)
 {
     tinyusb_config_t tusb_cfg = TINYUSB_DEFAULT_CONFIG();
@@ -281,6 +347,11 @@ esp_err_t candlelight_init_usb(void)
 #endif // TUD_OPT_HIGH_SPEED
 
     ESP_RETURN_ON_ERROR(tinyusb_driver_install(&tusb_cfg), CANDLELIGHT_TAG, "tinyusb_driver_install failed");
+    const tinyusb_config_cdcacm_t cdc = {
+        .cdc_port = TINYUSB_CDC_ACM_0,
+        .callback_rx = maintenance_rx,
+    };
+    ESP_RETURN_ON_ERROR(tinyusb_cdcacm_init(&cdc), CANDLELIGHT_TAG, "maintenance CDC init failed");
     ESP_LOGI(CANDLELIGHT_TAG, "tinyusb_driver_install success");
     return ESP_OK;
 }

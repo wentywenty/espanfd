@@ -16,7 +16,6 @@
 #define GS_DEVICE_HW_VERSION 1
 #define GS_DEVICE_CHANNEL_COUNT 2
 #define ITF_NUM_VENDOR 0
-#define ITF_NUM_TOTAL 1
 #define TX_SLOTS 32
 
 typedef struct {

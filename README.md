@@ -98,6 +98,11 @@ python -m esptool --chip esp32s31 --port COM110 write-flash "@flash_args"
 
 ## USB-CAN-FD
 
+The USB device also exposes a CDC-ACM maintenance port. On Linux, find the
+port under `/dev/serial/by-id/` or `/dev/ttyACM*`. Open it in a serial
+terminal and send `status` followed by Enter to read the Wi-Fi and Ethernet
+IPv4 addresses and the enable state of CAN0 and CAN1.
+
 The device identifies as the OpenMoko-compatible `gs_usb` device
 `VID:PID 1d50:606f`. On Linux, install the SocketCAN utilities and confirm
 that both channels are present:
