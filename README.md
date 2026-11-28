@@ -41,7 +41,7 @@ flowchart LR
 | PCAN USB | Linux verified high-speed enumeration, firmware info, driver-load control, 500 kbit/s / 2 Mbit/s listen-only setup on both channels, RX barriers, and clock calibration. Five consecutive runs completed without re-enumeration |
 | PCAN-Gateway UDP | Firmware implementation available. PEAK host interoperability remains open |
 | Physical CAN-FD | External frame exchange with CAN-FD-rated transceivers remains open. The VP230 bench configuration uses classic CAN at 500 kbit/s |
-| Firmware updates | Two OTA slots reserved. Network OTA and USB DFU workflows remain pending |
+| Firmware updates | USB DFU verified in both USB builds. Ethernet and Wi-Fi OTA verified slot switching, and first-boot rollback was tested on hardware |
 
 The USB and network paths have enough bench coverage to wrap up the prototype. Windows driver binding, PCAN-View, and external CAN-FD frame exchange remain open. [Project status](docs/PROJECT_STATUS.md) · [PCAN test notes](experimental/pcan/README.md)
 
@@ -131,6 +131,44 @@ The board joins the configured Wi-Fi network in station mode. Ethernet and Wi-Fi
 ```bash
 curl "http://${BOARD_IP}/api/status"
 ```
+
+## Firmware updates
+
+First install an update-capable firmware and its partition table using USB
+Serial/JTAG and `idf.py flash`. Use the application image
+`usb_twai_adapter.bin` for subsequent updates. The device verifies the
+image, stages it in the other OTA slot, and reboots. The new image confirms
+its slot after USB and web initialization. The previous image remains
+available to the bootloader if the new image resets before confirmation.
+
+### USB OTG
+
+Connect the USB OTG data port and use `dfu-util` 0.11 or newer. The
+default USB build exposes DFU alongside gs_usb and CDC. Use `cafe:4031`
+in place of `1d50:606f` for the experimental PCAN USB build.
+
+```bash
+dfu-util -d 1d50:606f -l
+dfu-util -d 1d50:606f -a 0 -D build/usb_twai_adapter.bin
+```
+
+### Ethernet and Wi-Fi
+
+In `idf.py menuconfig`, set **espanfd Firmware Update → Network OTA token**
+to a private value of at least 16 characters, rebuild, and flash once.
+An empty token disables network uploads. Use a trusted LAN because this
+endpoint uses plain HTTP. The tool prompts for the token or reads
+`ESPANFD_OTA_TOKEN` from its environment.
+
+```bash
+python tools/espanfd-update.py "$BOARD_IP" build/usb_twai_adapter.bin
+```
+
+Use either the RJ45 or Wi-Fi DHCP address for `BOARD_IP`. The tool waits
+until the new slot reports that it has confirmed startup after reboot.
+For an existing `sdkconfig`, enable **TinyUSB → Device Firmware Upgrade →
+DFU** and **Bootloader config → Application confirmation → By application**
+if the saved configuration predates the upgrade support.
 
 ## Project layout
 

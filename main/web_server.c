@@ -1,11 +1,14 @@
 #include "web_server.h"
 #include "candlelight_internal.h"
+#include "firmware_update.h"
 #include <stdio.h>
+#include <string.h>
 
 #include "esp_event.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -73,12 +76,20 @@ static esp_err_t status_handler(httpd_req_t *req)
     char can0[256], can1[256], status[1024];
     channel_json(can0, sizeof(can0), &g_channels[0]);
     channel_json(can1, sizeof(can1), &g_channels[1]);
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    esp_ota_img_states_t app_state;
+    bool app_confirmed = running->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY ||
+                         (esp_ota_get_state_partition(running, &app_state) == ESP_OK &&
+                          app_state == ESP_OTA_IMG_VALID);
     int length = snprintf(status, sizeof(status),
              "{\"product\":\"espanfd\",\"chip\":\"ESP32-S31\","
              "\"usb_protocol\":\"gs_usb\",\"can_fd_controllers\":2,"
+             "\"app_slot\":\"%s\",\"app_confirmed\":%s,\"ota_enabled\":%s,"
              "\"uptime_s\":%llu,\"free_heap\":%lu,"
              "\"wifi\":{\"associated\":%s,\"ipv4\":\"" IPSTR "\",\"rssi\":%d,\"channel\":%u},"
              "\"ethernet\":{\"ipv4\":\"" IPSTR "\"},\"channels\":[%s,%s]}",
+             running->label, app_confirmed ? "true" : "false",
+             sizeof(CONFIG_ESPANFD_OTA_TOKEN) > 16 ? "true" : "false",
              (unsigned long long)(esp_timer_get_time() / 1000000),
              (unsigned long)esp_get_free_heap_size(), associated ? "true" : "false",
              IP2STR(&wifi.ip), ap.rssi, (unsigned)ap.primary, IP2STR(&ethernet.ip), can0, can1);
@@ -88,6 +99,66 @@ static esp_err_t status_handler(httpd_req_t *req)
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, status, length);
+}
+
+static esp_err_t ota_handler(httpd_req_t *req)
+{
+    static const char auth[] = "Bearer " CONFIG_ESPANFD_OTA_TOKEN;
+    char provided[sizeof(auth)];
+    if (sizeof(CONFIG_ESPANFD_OTA_TOKEN) <= 16 ||
+        httpd_req_get_hdr_value_str(req, "Authorization", provided, sizeof(provided)) != ESP_OK ||
+        strlen(provided) != sizeof(auth) - 1) {
+        return httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "OTA token required");
+    }
+    unsigned mismatch = 0;
+    for (size_t i = 0; i < sizeof(auth) - 1; i++) {
+        mismatch |= (unsigned char)provided[i] ^ (unsigned char)auth[i];
+    }
+    if (mismatch) {
+        return httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "Invalid OTA token");
+    }
+
+    char type[32];
+    if (req->content_len == 0 ||
+        httpd_req_get_hdr_value_str(req, "Content-Type", type, sizeof(type)) != ESP_OK ||
+        strcmp(type, "application/octet-stream") != 0) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Send the app binary as application/octet-stream");
+    }
+
+    esp_err_t err = firmware_update_begin(UPDATE_NETWORK, req->content_len);
+    if (err == ESP_ERR_INVALID_STATE) {
+        httpd_resp_set_status(req, "409 Conflict");
+        return httpd_resp_sendstr(req, "An update is in progress");
+    }
+    if (err == ESP_ERR_INVALID_SIZE) {
+        httpd_resp_set_status(req, "413 Content Too Large");
+        return httpd_resp_sendstr(req, "Image exceeds the OTA slot");
+    }
+    if (err != ESP_OK) {
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
+    }
+
+    uint8_t buffer[1024];
+    size_t remaining = req->content_len;
+    while (remaining) {
+        size_t limit = remaining < sizeof(buffer) ? remaining : sizeof(buffer);
+        int received = httpd_req_recv(req, (char *)buffer, limit);
+        if (received <= 0) {
+            firmware_update_abort(UPDATE_NETWORK);
+            return ESP_FAIL;
+        }
+        err = firmware_update_write(UPDATE_NETWORK, buffer, received);
+        if (err != ESP_OK) {
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, esp_err_to_name(err));
+        }
+        remaining -= received;
+    }
+    err = firmware_update_finish(UPDATE_NETWORK);
+    if (err != ESP_OK) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, esp_err_to_name(err));
+    }
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"ok\":true,\"rebooting\":true}");
 }
 
 esp_err_t espanfd_web_start(void)
@@ -111,12 +182,17 @@ esp_err_t espanfd_web_start(void)
     ESP_ERROR_CHECK(esp_wifi_connect());
 
     httpd_config_t http_cfg = HTTPD_DEFAULT_CONFIG();
+    http_cfg.stack_size = 6144;
     httpd_handle_t server = NULL;
     ESP_ERROR_CHECK(httpd_start(&server, &http_cfg));
     httpd_uri_t index_uri = {.uri = "/", .method = HTTP_GET, .handler = index_handler};
     httpd_uri_t status_uri = {.uri = "/api/status", .method = HTTP_GET, .handler = status_handler};
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &index_uri));
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &status_uri));
+    if (sizeof(CONFIG_ESPANFD_OTA_TOKEN) > 16) {
+        const httpd_uri_t ota_uri = {.uri = "/api/ota", .method = HTTP_POST, .handler = ota_handler};
+        ESP_ERROR_CHECK(httpd_register_uri_handler(server, &ota_uri));
+    }
     ESP_LOGI(TAG, "Wi-Fi STA connecting to RoboParty");
     return ESP_OK;
 }

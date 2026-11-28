@@ -28,6 +28,21 @@ single-shot and self-reception, programmable filters, and non-ISO FD
 switching are currently unsupported. Ethernet bridge configuration is
 independent of the USB build selection.
 
+## Firmware updates
+
+On Linux, `dfu-util` 0.11 was used to update the experimental USB build and
+switch back to the default build. Use the ESP32-S31 application binary.
+
+```bash
+dfu-util -d cafe:4031 -l
+dfu-util -d cafe:4031 -a 0 -D build-pcan/usb_twai_adapter.bin
+```
+
+See the [firmware update guide](../../README.md#firmware-updates) for initial
+flashing, Ethernet and Wi-Fi OTA, and first-boot confirmation.
+
+## Codec test
+
 Run the standalone uCAN codec test from the repository root.
 
 ```sh

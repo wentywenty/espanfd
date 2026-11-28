@@ -44,8 +44,17 @@ started both channels. Invalid version, truncated frame, and Wi-Fi ingress
 checks did not start a channel. Physical frame exchange with the upstream
 Cannelloni client remains unverified.
 
-The 16 MiB layout reserves two 3 MiB OTA app slots. Firmware update via
-network OTA and USB DFU remains pending.
+The 16 MiB layout provides two 3 MiB application slots for USB DFU and
+network OTA. Both write and validate the inactive slot before selecting
+it for boot. See the [firmware update commands](../README.md#firmware-updates).
+On the S31 bench, Linux `dfu-util` 0.11 updated the default and experimental
+PCAN USB builds. Ethernet and Wi-Fi uploads each rebooted into the other
+slot. The HTTP endpoint rejected an invalid token and a malformed image.
+The network update tool checks both the running slot and its boot confirmation
+through `/api/status` before reporting success.
+First-boot rollback was verified by restarting a test image in `ota_1`
+before it confirmed startup. The bootloader returned to `ota_0`, and
+HTTP status access recovered over both Ethernet and Wi-Fi.
 
 ## USB maintenance command
 

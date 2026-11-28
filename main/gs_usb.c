@@ -12,11 +12,12 @@
 #include "tinyusb.h"
 #include "tinyusb_default_config.h"
 #include "tinyusb_cdc_acm.h"
+#include "usb_dfu.h"
 #include "esp_netif.h"
 #include <stdio.h>
 #include <string.h>
 
-#define TUSB_DESC_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_VENDOR_DESC_LEN + TUD_CDC_DESC_LEN)
+#define TUSB_DESC_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_VENDOR_DESC_LEN + TUD_CDC_DESC_LEN + ESPANFD_DFU_LENGTH)
 
 enum {
     ITF_NUM_CDC_CONTROL = 1,
@@ -57,7 +58,7 @@ static const tusb_desc_device_t s_device_desc = {
     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
     .idVendor = 0x1D50,
     .idProduct = 0x606F,
-    .bcdDevice = 0x0101,
+    .bcdDevice = 0x0102,
     .iManufacturer = 0x01,
     .iProduct = 0x02,
     .iSerialNumber = 0x03,
@@ -70,25 +71,28 @@ static const char *s_string_desc[] = {
     "TWAI based CandleLight CANFD",         // 2: Product
     "260715",                               // 3: Serial
     "espanfd Maintenance",                   // 4: CDC
+    "espanfd Firmware Update",               // 5: DFU
 };
 
 static const uint8_t s_vendor_fs_config_desc[] = {
     // Config number, interface count, string index, total length, attribute, power in mA
-    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, TUSB_DESC_TOTAL_LEN, 0, 100),
+    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL + ESPANFD_DFU_INTERFACES, 0, TUSB_DESC_TOTAL_LEN, 0, 100),
 
     // Interface number, string index, EP Out & EP In address, EP size
     TUD_VENDOR_DESCRIPTOR(ITF_NUM_VENDOR, 0, EDPT_VENDOR_OUT, EDPT_VENDOR_IN, 64),
     TUD_CDC_DESCRIPTOR(ITF_NUM_CDC_CONTROL, 4, EDPT_CDC_NOTIFICATION, 16, EDPT_CDC_OUT, EDPT_CDC_IN, 64),
+    ESPANFD_DFU_DESCRIPTOR(ITF_NUM_TOTAL, 5)
 };
 
 #if (TUD_OPT_HIGH_SPEED)
 static const uint8_t s_vendor_hs_config_desc[] = {
     // Config number, interface count, string index, total length, attribute, power in mA
-    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, TUSB_DESC_TOTAL_LEN, 0, 100),
+    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL + ESPANFD_DFU_INTERFACES, 0, TUSB_DESC_TOTAL_LEN, 0, 100),
 
     // Interface number, string index, EP Out & EP In address, EP size
     TUD_VENDOR_DESCRIPTOR(ITF_NUM_VENDOR, 0, EDPT_VENDOR_OUT, EDPT_VENDOR_IN, 512),
     TUD_CDC_DESCRIPTOR(ITF_NUM_CDC_CONTROL, 4, EDPT_CDC_NOTIFICATION, 16, EDPT_CDC_OUT, EDPT_CDC_IN, 512),
+    ESPANFD_DFU_DESCRIPTOR(ITF_NUM_TOTAL, 5)
 };
 #endif // TUD_OPT_HIGH_SPEED
 
@@ -356,7 +360,7 @@ static void maintenance_rx(int itf, cdcacm_event_t *event)
 
 esp_err_t candlelight_init_usb(void)
 {
-    tinyusb_config_t tusb_cfg = TINYUSB_DEFAULT_CONFIG();
+    tinyusb_config_t tusb_cfg = TINYUSB_DEFAULT_CONFIG(espanfd_dfu_usb_event);
     tusb_cfg.phy.skip_setup = false;
     tusb_cfg.phy.self_powered = false;
     tusb_cfg.descriptor.device = &s_device_desc;

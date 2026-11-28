@@ -7,6 +7,8 @@ endif()
 idf_component_register(
     SRCS "candlelight_main.c"
          "candlelight_twai.c"
+         "firmware_update.c"
+         "usb_dfu.c"
          ${usb_sources}
          "web_server.c"
          "ethernet.c"
@@ -14,5 +16,5 @@ idf_component_register(
     INCLUDE_DIRS "."
     PRIV_INCLUDE_DIRS "../experimental/pcan"
     EMBED_TXTFILES "dashboard.html"
-    REQUIRES esp_driver_twai esp_timer esp_wifi esp_event esp_netif esp_http_server nvs_flash esp_eth
+    REQUIRES esp_driver_twai esp_timer esp_wifi esp_event esp_netif esp_http_server nvs_flash esp_eth app_update
 )

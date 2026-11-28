@@ -1,6 +1,7 @@
 #include "candlelight_internal.h"
 #include "pcan_usb.h"
 #include "ucan.h"
+#include "usb_dfu.h"
 
 #include <string.h>
 #include "device/usbd_pvt.h"
@@ -15,7 +16,7 @@ enum {
     EP_CAN0_OUT = 0x02, EP_CAN1_OUT = 0x03, EP_CAN_IN = 0x82,
     ENDPOINT_COUNT = 5,
     INTERFACE_LENGTH = 9 + ENDPOINT_COUNT * 7,
-    CONFIG_LENGTH = TUD_CONFIG_DESC_LEN + INTERFACE_LENGTH,
+    CONFIG_LENGTH = TUD_CONFIG_DESC_LEN + INTERFACE_LENGTH + ESPANFD_DFU_LENGTH,
     MAX_PACKET = 512,
     TX_RECORD_MIN = 20,
     TX_RECORD_MAX = 84,
@@ -69,14 +70,14 @@ static const tusb_desc_device_t device = {
     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
     .idVendor = CONFIG_ESPANFD_USB_PCAN_VID,
     .idProduct = CONFIG_ESPANFD_USB_PCAN_PID,
-    .bcdDevice = 0x0101,
+    .bcdDevice = 0x0102,
     .iManufacturer = 1,
     .iProduct = 2,
     .bNumConfigurations = 1,
 };
 
 static const char *strings[] = {
-    (const char[]){0x09, 0x04}, "espanfd", "espanfd uCAN",
+    (const char[]){0x09, 0x04}, "espanfd", "espanfd uCAN", "espanfd Firmware Update",
 };
 
 static const uint8_t bos_descriptor[] = {
@@ -108,11 +109,12 @@ const uint8_t *tud_descriptor_bos_cb(void)
 #define BULK_ENDPOINT(address, size) \
     7, TUSB_DESC_ENDPOINT, address, TUSB_XFER_BULK, U16_TO_U8S_LE(size), 0
 #define PCAN_CONFIGURATION(size) \
-    TUD_CONFIG_DESCRIPTOR(1, 1, 0, CONFIG_LENGTH, 0, 100), \
+    TUD_CONFIG_DESCRIPTOR(1, 1 + ESPANFD_DFU_INTERFACES, 0, CONFIG_LENGTH, 0, 100), \
     9, TUSB_DESC_INTERFACE, 0, 0, ENDPOINT_COUNT, TUSB_CLASS_VENDOR_SPECIFIC, 0, 0, 0, \
     BULK_ENDPOINT(EP_COMMAND_OUT, size), BULK_ENDPOINT(EP_COMMAND_IN, size), \
     BULK_ENDPOINT(EP_CAN0_OUT, size), BULK_ENDPOINT(EP_CAN1_OUT, size), \
-    BULK_ENDPOINT(EP_CAN_IN, size)
+    BULK_ENDPOINT(EP_CAN_IN, size), \
+    ESPANFD_DFU_DESCRIPTOR(1, 3)
 
 static const uint8_t fs_config[] = {PCAN_CONFIGURATION(64)};
 #if TUD_OPT_HIGH_SPEED
@@ -457,7 +459,7 @@ esp_err_t candlelight_init_usb(void)
     for (unsigned channel = 0; channel < GS_DEVICE_CHANNEL_COUNT; channel++) {
         channels[channel].clock_supported = true;
     }
-    tinyusb_config_t config = TINYUSB_DEFAULT_CONFIG();
+    tinyusb_config_t config = TINYUSB_DEFAULT_CONFIG(espanfd_dfu_usb_event);
     config.descriptor.device = &device;
     config.descriptor.string = strings;
     config.descriptor.string_count = sizeof(strings) / sizeof(strings[0]);
