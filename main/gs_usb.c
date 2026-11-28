@@ -35,6 +35,8 @@ enum {
 
 static struct gs_host_config host_config;
 static struct gs_device_mode pending_mode;
+static struct gs_device_bittiming usb_nominal[GS_DEVICE_CHANNEL_COUNT];
+static struct gs_device_bittiming usb_data[GS_DEVICE_CHANNEL_COUNT];
 static struct gs_device_bt_const_extended timing_caps;
 static uint32_t device_timestamp_us;
 
@@ -172,13 +174,13 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
 
     case GS_USB_BREQ_SET_BITTIMING:         /* arbitration / classic bitrate */
         if (stage == CONTROL_STAGE_SETUP) {
-            return tud_control_xfer(rhport, request, &ctx->requested_bittiming, sizeof(ctx->requested_bittiming));
+            return tud_control_xfer(rhport, request, &usb_nominal[ctx->index], sizeof(usb_nominal[0]));
         }
         return true;
 
     case GS_USB_BREQ_SET_DATA_BITTIMING:    /* FD data-phase bitrate */
         if (stage == CONTROL_STAGE_SETUP) {
-            return tud_control_xfer(rhport, request, &ctx->requested_data_bittiming, sizeof(ctx->requested_data_bittiming));
+            return tud_control_xfer(rhport, request, &usb_data[ctx->index], sizeof(usb_data[0]));
         }
         return true;
 
@@ -186,14 +188,24 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
         if (stage == CONTROL_STAGE_SETUP) {
             return tud_control_xfer(rhport, request, &pending_mode, sizeof(pending_mode));
         } else if (stage == CONTROL_STAGE_ACK) {
+            candlelight_twai_lock();
+            if (pending_mode.mode != GS_CAN_MODE_START && atomic_load(&ctx->network_owned)) {
+                candlelight_twai_unlock();
+                return true;
+            }
             candlelight_twai_stop_and_delete(ctx);
+            atomic_store(&ctx->network_owned, false);
             ctx->requested_mode = pending_mode;
             if (pending_mode.mode == GS_CAN_MODE_START) {
+                ctx->requested_bittiming = usb_nominal[ctx->index];
+                ctx->requested_data_bittiming = usb_data[ctx->index];
                 if (candlelight_twai_init_and_start(ctx) != ESP_OK) {
                     ctx->requested_mode.mode = GS_CAN_MODE_RESET;
+                    candlelight_twai_unlock();
                     return false;
                 }
             }
+            candlelight_twai_unlock();
         }
         return true;
 
@@ -202,13 +214,16 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
             ctx->device_state.state = GS_CAN_STATE_STOPPED;
             ctx->device_state.rxerr = 0;
             ctx->device_state.txerr = 0;
-            twai_node_status_t status = {};
-            if (ctx->node_hdl && ctx->requested_mode.mode == GS_CAN_MODE_START &&
-                    twai_node_get_info(ctx->node_hdl, &status, NULL) == ESP_OK) {
-                ctx->device_state.state = twai_state_to_gs_state(status.state);
-                ctx->device_state.rxerr = status.rx_error_count;
-                ctx->device_state.txerr = status.tx_error_count;
+            candlelight_twai_lock();
+            if (!atomic_load(&ctx->network_owned)) {
+                adapter_diagnostics_t diag = candlelight_twai_diagnostics(ctx);
+                if (diag.valid) {
+                    ctx->device_state.state = twai_state_to_gs_state(diag.status.state);
+                    ctx->device_state.rxerr = diag.status.rx_error_count;
+                    ctx->device_state.txerr = diag.status.tx_error_count;
+                }
             }
+            candlelight_twai_unlock();
             return tud_control_xfer(rhport, request, &ctx->device_state, sizeof(ctx->device_state));
         }
         return true;
@@ -250,12 +265,19 @@ void tud_vendor_rx_cb(uint8_t itf, uint8_t const *buffer, uint16_t bufsize)
                 break;
             }
             const adapter_ctx_t *ctx = &g_channels[frame.channel];
-            expected = ctx->requested_mode.flags & GS_CAN_MODE_FD ?
+            candlelight_twai_lock();
+            expected = !atomic_load(&ctx->network_owned) && (ctx->requested_mode.flags & GS_CAN_MODE_FD) ?
                        GS_HOST_FRAME_FD_SIZE : GS_HOST_FRAME_CLASSIC_SIZE;
+            candlelight_twai_unlock();
             continue;
         }
 
-        candlelight_twai_send_frame(&g_channels[frame.channel], &frame);
+        adapter_ctx_t *ctx = &g_channels[frame.channel];
+        candlelight_twai_lock();
+        if (!atomic_load(&ctx->network_owned)) {
+            candlelight_twai_send_frame(ctx, &frame);
+        }
+        candlelight_twai_unlock();
         memset(&frame, 0, sizeof(frame));
         pending = 0;
         expected = GS_HOST_FRAME_HEADER_SIZE;

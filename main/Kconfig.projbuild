@@ -1,0 +1,37 @@
+menu "espanfd Ethernet CAN"
+    config ESPANFD_CANNELLONI_PEER
+        string "Peer IPv4 address (empty disables Cannelloni)"
+        default ""
+
+    config ESPANFD_PCAN_PEER
+        string "PCAN-Gateway UDP peer IPv4 address (empty disables PCAN UDP)"
+        default ""
+
+    config ESPANFD_CANNELLONI_FD
+        bool "Enable CAN-FD on Ethernet CAN channels"
+        default n
+        help
+            Use 500 kbit/s nominal and 2 Mbit/s data timing.
+            Requires CAN-FD transceivers and a matching CAN bus.
+endmenu
+
+menu "espanfd USB"
+    config ESPANFD_USB_PCAN
+        bool "Experimental dual-channel PCAN uCAN USB mode"
+        default n
+        help
+            Select the experimental uCAN interface in place of gs_usb + CDC.
+            Requires a host driver or userspace client matching the test VID/PID.
+
+    config ESPANFD_USB_PCAN_VID
+        hex "USB vendor ID for PCAN testing"
+        depends on ESPANFD_USB_PCAN
+        range 0x0001 0xffff
+        default 0xcafe
+
+    config ESPANFD_USB_PCAN_PID
+        hex "USB product ID for PCAN testing"
+        depends on ESPANFD_USB_PCAN
+        range 0x0001 0xffff
+        default 0x4031
+endmenu

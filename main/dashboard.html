@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>espanfd 设备诊断</title>
+<style>
+:root { background:#edf1f4; color:#172229; font:14px "Inter","Segoe UI","Microsoft YaHei",sans-serif }
+* { box-sizing:border-box }
+body { margin:0 }
+main,.bar { max-width:1060px; margin:auto; padding-inline:22px }
+header { background:#182328; color:#f3f7f8; border-bottom:3px solid #00a68a }
+.bar { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; min-height:72px; padding-block:12px }
+.brand { display:flex; align-items:center; gap:12px }
+.mark { width:27px; height:21px; border:2px solid #71e7d1; border-inline-width:5px; display:grid; place-items:center }
+.mark::after { content:""; width:9px; height:2px; background:#71e7d1 }
+h1 { font-size:22px; margin:0 }
+small { color:#aabec6 }
+#connection { min-width:155px; padding:7px 10px; background:#26363d; border:1px solid #42545c; border-radius:5px }
+#connection[data-tone="good"] { color:#9cf1d5 }
+#connection[data-tone="bad"] { color:#ffaea3 }
+h2 { font-size:16px; margin:0 0 12px }
+section { margin-top:24px }
+.grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px }
+dl { margin:0; background:white; border:1px solid #ccd7dd; border-radius:6px; overflow:hidden }
+dl div,th,td { padding:10px 14px; border-bottom:1px solid #e0e7eb }
+dl div { display:flex; justify-content:space-between; gap:12px; min-height:41px; align-items:center }
+dl div:last-child,tbody tr:last-child>* { border-bottom:0 }
+dt,tbody th { color:#435761; font-weight:500 }
+dd { margin:0; overflow-wrap:anywhere; text-align:right }
+.matrix { border:1px solid #ccd7dd; border-radius:6px; overflow:hidden; background:white }
+table { width:100%; border-collapse:collapse; table-layout:fixed; text-align:left }
+thead { background:#dce6ea; color:#213840 }
+thead th:first-child { width:37% }
+tbody tr:nth-child(even) { background:#f5f8fa }
+tbody tr:first-child td { font-weight:700 }
+th+th,td { border-left:1px solid #e0e7eb }
+th,td { overflow-wrap:anywhere }
+td,dd { font-family:"IBM Plex Mono",Consolas,"Microsoft YaHei",monospace; font-variant-numeric:tabular-nums }
+[data-tone="good"],a { color:#006554 }
+[data-tone="warn"] { color:#8a4b00 }
+[data-tone="bad"] { color:#a42d24 }
+footer { padding-block:18px 26px }
+@media(max-width:560px) {
+    main,.bar { padding-inline:14px }
+    .grid { grid-template-columns:1fr }
+    th,td { padding:9px 7px }
+}
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <div class="brand"><span class="mark" aria-hidden="true"></span><div><h1>espanfd</h1><small>ESP32-S31 · gs_usb + CDC-ACM</small></div></div>
+  <span id="connection" role="status">正在读取设备</span>
+</div></header>
+<main>
+<section>
+  <h2>CAN 总线</h2>
+  <div class="matrix"><table>
+    <thead><tr><th scope="col">诊断项</th><th scope="col">CAN 0</th><th scope="col">CAN 1</th></tr></thead>
+    <tbody id="can"></tbody>
+  </table></div>
+</section>
+<section class="grid">
+  <div><h2>网络</h2><dl id="network"></dl></div>
+  <div><h2>设备</h2><dl id="device"></dl></div>
+</section>
+<footer><a href="/api/status">查看原始 JSON</a></footer>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const rate = bps => bps ? bps / 1000 + ' kbit/s' : '—';
+const ip = address => address && address !== '0.0.0.0' ? address : '未获取地址';
+const states = {
+    'Stopped': ['已停止', ''], 'Error active': ['错误主动', 'good'],
+    'Error warning': ['错误预警', 'warn'], 'Error passive': ['错误被动', 'warn'],
+    'Bus off': ['总线关闭', 'bad']
+};
+const fields = [
+    ['控制器状态', c => states[c.state]?.[0] ?? '未知', true],
+    ['帧格式', c => c.fd ? 'CAN-FD' : '经典 CAN'],
+    ['工作模式', c => ({'Normal':'正常','Listen only':'只听','Loopback':'回环'})[c.mode]],
+    ['仲裁速率', c => rate(c.bitrate)],
+    ['数据速率', c => rate(c.data_bitrate)],
+    ['发送错误计数 TEC', c => c.tec],
+    ['接收错误计数 REC', c => c.rec],
+    ['累计总线错误', c => c.bus_errors],
+    ['TX / RX GPIO', c => c.tx_gpio + ' / ' + c.rx_gpio, true]
+];
+function element(tag, text) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    return node;
+}
+const rows = fields.map(([label]) => {
+    const row = document.createElement('tr');
+    const heading = element('th', label);
+    heading.scope = 'row';
+    const cells = [element('td', '—'), element('td', '—')];
+    row.append(heading, ...cells);
+    byId('can').append(row);
+    return cells;
+});
+function list(id, entries) {
+    byId(id).replaceChildren(...entries.map(([label, value]) => {
+        const row = document.createElement('div');
+        row.append(element('dt', label), element('dd', value));
+        return row;
+    }));
+}
+function render(data) {
+    rows.forEach((cells, index) => cells.forEach((cell, channel) => {
+        const c = data.channels.find(item => item.channel === channel);
+        const [, value, always] = fields[index];
+        cell.textContent = c && (c.active || always) ? value(c) : '—';
+        if (index === 0) cell.dataset.tone = states[c?.state]?.[1] ?? '';
+    }));
+    list('network', [
+        ['有线 IPv4', ip(data.ethernet.ipv4)],
+        ['Wi-Fi 状态', data.wifi.associated ? '已关联' : '未关联'],
+        ['Wi-Fi IPv4', ip(data.wifi.ipv4)],
+        ['信号 / 信道', data.wifi.associated ? data.wifi.rssi + ' dBm / ' + data.wifi.channel : '—']
+    ]);
+    list('device', [
+        ['运行时间', Math.floor(data.uptime_s / 3600) + ' 小时 ' + Math.floor(data.uptime_s % 3600 / 60) + ' 分 ' + data.uptime_s % 60 + ' 秒'],
+        ['剩余堆内存', (data.free_heap / 1024).toFixed(1) + ' KiB']
+    ]);
+}
+let updated;
+async function refresh() {
+    const connection = byId('connection');
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3000);
+    try {
+        const response = await fetch('/api/status', {cache:'no-store', signal:controller.signal});
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        render(await response.json());
+        updated = new Date().toLocaleTimeString();
+        connection.textContent = '已连接 · ' + updated;
+        connection.dataset.tone = 'good';
+    } catch {
+        connection.textContent = updated ? '连接中断 · 数据停留在 ' + updated : '设备暂不可达';
+        connection.dataset.tone = 'bad';
+    } finally {
+        clearTimeout(timeout);
+        setTimeout(refresh, 1000);
+    }
+}
+refresh();
+</script>
+</body>
+</html>

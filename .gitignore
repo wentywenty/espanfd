@@ -1,4 +1,5 @@
 build/
+build-pcan/
 sdkconfig
 sdkconfig.old
 managed_components/

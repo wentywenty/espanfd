@@ -34,9 +34,24 @@ typedef struct {
     struct gs_device_state device_state;
     twai_node_handle_t node_hdl;
     atomic_bool active;
+    atomic_bool network_owned;
     atomic_uint generation;
+    uint32_t configured_flags;
+    uint32_t nominal_bitrate;
+    uint32_t data_bitrate;
     adapter_tx_slot_t tx_slots[TX_SLOTS];
 } adapter_ctx_t;
+
+typedef struct {
+    bool valid;
+    uint32_t flags;
+    uint32_t nominal_bitrate;
+    uint32_t data_bitrate;
+    twai_node_status_t status;
+    twai_node_record_t record;
+} adapter_diagnostics_t;
+
+adapter_diagnostics_t candlelight_twai_diagnostics(const adapter_ctx_t *ctx);
 
 extern adapter_ctx_t g_channels[GS_DEVICE_CHANNEL_COUNT];
 
@@ -45,5 +60,7 @@ esp_err_t candlelight_init_usb(void);
 esp_err_t candlelight_twai_init(void);
 esp_err_t candlelight_twai_init_and_start(adapter_ctx_t *ctx);
 void candlelight_twai_send_frame(adapter_ctx_t *ctx, const struct gs_host_frame *wire);
-esp_err_t candlelight_twai_start_default(adapter_ctx_t *ctx);
+void candlelight_twai_network_start(adapter_ctx_t *ctx, bool fd);
+void candlelight_twai_lock(void);
+void candlelight_twai_unlock(void);
 void candlelight_twai_stop_and_delete(adapter_ctx_t *ctx);

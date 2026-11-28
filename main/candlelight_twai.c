@@ -7,13 +7,19 @@
 #include <string.h>
 #include <sys/param.h>
 #include "candlelight_internal.h"
+#include "ethernet_bridge.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "tinyusb.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "esp_clk_tree.h"
 #include "freertos/task.h"
+#ifdef CONFIG_ESPANFD_USB_PCAN
+#include "pcan_usb.h"
+#endif
 
 /* Convert gs_usb header fields only; payload stays in the shared gs_frame.data buffer. */
 static void frame_gs_to_twai(twai_frame_t *twai_out, const struct gs_host_frame *gs_in)
@@ -110,10 +116,18 @@ typedef struct {
 } usb_reply_t;
 
 static QueueHandle_t usb_replies;
+static SemaphoreHandle_t diagnostics_lock;
+static SemaphoreHandle_t control_lock;
 static const uint8_t dlc_lengths[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64};
 
 static void queue_reply(const adapter_ctx_t *ctx, usb_reply_t *reply, BaseType_t *woken)
 {
+    if (atomic_load(&ctx->network_owned)) {
+        if (reply->frame.echo_id == GS_HOST_FRAME_ECHO_ID_RX && !(reply->frame.can_id & CAN_ERR_FLAG)) {
+            espanfd_ethernet_receive_can(&reply->frame, woken);
+        }
+        return;
+    }
     uint32_t flags = ctx->requested_mode.flags;
     reply->size = flags & GS_CAN_MODE_FD ? GS_HOST_FRAME_FD_SIZE : GS_HOST_FRAME_CLASSIC_SIZE;
     if (flags & GS_CAN_MODE_HW_TIMESTAMP) {
@@ -171,6 +185,11 @@ static void usb_reply_task(void *arg)
     for (;;) {
         xQueueReceive(usb_replies, &reply, portMAX_DELAY);
         const adapter_ctx_t *ctx = &g_channels[reply.frame.channel];
+#ifdef CONFIG_ESPANFD_USB_PCAN
+        if (atomic_load(&ctx->active) && atomic_load(&ctx->generation) == reply.generation) {
+            espanfd_pcan_receive(&reply.frame, reply.generation);
+        }
+#else
         while (tud_mounted() && atomic_load(&ctx->active) &&
                atomic_load(&ctx->generation) == reply.generation) {
             /* Keep at most one complete gs_usb reply in the software FIFO. */
@@ -181,20 +200,54 @@ static void usb_reply_task(void *arg)
             }
             vTaskDelay(1);
         }
+#endif
     }
 }
 
 esp_err_t candlelight_twai_init(void)
 {
+    control_lock = xSemaphoreCreateMutex();
+    if (!control_lock) {
+        return ESP_ERR_NO_MEM;
+    }
+    diagnostics_lock = xSemaphoreCreateMutex();
+    if (!diagnostics_lock) {
+        vSemaphoreDelete(control_lock);
+        return ESP_ERR_NO_MEM;
+    }
     usb_replies = xQueueCreate(128, sizeof(usb_reply_t));
     if (!usb_replies) {
+        vSemaphoreDelete(diagnostics_lock);
+        vSemaphoreDelete(control_lock);
         return ESP_ERR_NO_MEM;
     }
     if (xTaskCreate(usb_reply_task, "can_usb_reply", 4096, NULL, 5, NULL) != pdPASS) {
         vQueueDelete(usb_replies);
+        vSemaphoreDelete(diagnostics_lock);
+        vSemaphoreDelete(control_lock);
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
+}
+
+adapter_diagnostics_t candlelight_twai_diagnostics(const adapter_ctx_t *ctx)
+{
+    adapter_diagnostics_t snapshot = {0};
+    xSemaphoreTake(diagnostics_lock, portMAX_DELAY);
+    if (atomic_load(&ctx->active) &&
+        twai_node_get_info(ctx->node_hdl, &snapshot.status, &snapshot.record) == ESP_OK) {
+        snapshot.valid = true;
+        snapshot.flags = ctx->configured_flags;
+        snapshot.nominal_bitrate = ctx->nominal_bitrate;
+        snapshot.data_bitrate = ctx->data_bitrate;
+    }
+    xSemaphoreGive(diagnostics_lock);
+    return snapshot;
+}
+
+static uint32_t timing_bitrate(uint32_t clock, const twai_timing_advanced_config_t *timing)
+{
+    return clock / (timing->brp * (1U + timing->prop_seg + timing->tseg_1 + timing->tseg_2));
 }
 
 void candlelight_twai_send_frame(adapter_ctx_t *ctx, const struct gs_host_frame *wire)
@@ -222,13 +275,34 @@ void candlelight_twai_send_frame(adapter_ctx_t *ctx, const struct gs_host_frame 
     }
 }
 
-esp_err_t candlelight_twai_start_default(adapter_ctx_t *ctx)
+void candlelight_twai_lock(void)
 {
+    xSemaphoreTake(control_lock, portMAX_DELAY);
+}
+
+void candlelight_twai_unlock(void)
+{
+    xSemaphoreGive(control_lock);
+}
+
+void candlelight_twai_network_start(adapter_ctx_t *ctx, bool fd)
+{
+    if (atomic_load(&ctx->active)) {
+        return;
+    }
     ctx->requested_bittiming = (struct gs_device_bittiming){
         .prop_seg = 69, .phase_seg1 = 70, .phase_seg2 = 20, .sjw = 10, .brp = 1,
     };
-    ctx->requested_mode = (struct gs_device_mode){.mode = GS_CAN_MODE_START, .flags = 0};
-    return candlelight_twai_init_and_start(ctx);
+    ctx->requested_data_bittiming = (struct gs_device_bittiming){
+        .prop_seg = 14, .phase_seg1 = 15, .phase_seg2 = 10, .sjw = 5, .brp = 1,
+    };
+    ctx->requested_mode = (struct gs_device_mode){
+        .mode = GS_CAN_MODE_START, .flags = GS_CAN_MODE_ONE_SHOT | (fd ? GS_CAN_MODE_FD : 0),
+    };
+    atomic_store(&ctx->network_owned, true);
+    if (candlelight_twai_init_and_start(ctx) != ESP_OK) {
+        atomic_store(&ctx->network_owned, false);
+    }
 }
 
 esp_err_t candlelight_twai_init_and_start(adapter_ctx_t *ctx)
@@ -278,7 +352,14 @@ esp_err_t candlelight_twai_init_and_start(adapter_ctx_t *ctx)
 
     ESP_GOTO_ON_ERROR(twai_node_enable(ctx->node_hdl), err, CANDLELIGHT_TAG, "Failed to enable TWAI node");
 
+    uint32_t clock = 0;
+    esp_clk_tree_src_get_freq_hz(TWAI_CLK_SRC_DEFAULT, ESP_CLK_TREE_SRC_FREQ_PRECISION_CACHED, &clock);
+    xSemaphoreTake(diagnostics_lock, portMAX_DELAY);
+    ctx->configured_flags = ctx->requested_mode.flags;
+    ctx->nominal_bitrate = timing_bitrate(clock, &btcfg);
+    ctx->data_bitrate = dbtcfg_ptr ? timing_bitrate(clock, dbtcfg_ptr) : 0;
     atomic_store(&ctx->active, true);
+    xSemaphoreGive(diagnostics_lock);
     return ESP_OK;
 
 err:
@@ -288,7 +369,9 @@ err:
 
 void candlelight_twai_stop_and_delete(adapter_ctx_t *ctx)
 {
+    xSemaphoreTake(diagnostics_lock, portMAX_DELAY);
     atomic_store(&ctx->active, false);
+    xSemaphoreGive(diagnostics_lock);
     atomic_fetch_add(&ctx->generation, 1);
     if (ctx->node_hdl) {
         twai_node_disable(ctx->node_hdl);

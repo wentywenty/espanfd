@@ -179,17 +179,53 @@ Ethernet maintenance: http://10.0.0.25/
 
 Use that address to open the same maintenance page over the wired network.
 
-## Ethernet to CAN test bridge
+## Cannelloni over Ethernet
 
-The firmware also accepts classic CAN frames over UDP port `3333`. The UDP
-payload is a packed `gs_host_frame` from `main/gs_usb.h`. Set `channel` to `0`
-or `1`, set `can_id`, `can_dlc`, and the first eight bytes of `data`, then send
-the packet to the board's Ethernet IP address. This path starts the selected
-channel at 500 kbit/s on first use and is intended for VP230 testing.
+Set the Linux host's IPv4 address under **espanfd Cannelloni** in
+`idf.py menuconfig` and rebuild. An empty peer address disables the bridge.
+UDP v2 uses the same local and remote port for each channel: CAN0 uses
+`20000` and CAN1 uses `20001`. The bridge is bound to the wired interface
+and accepts packets from the configured address and matching source port.
+It replaces the experimental UDP `3333` protocol.
 
-The current bridge rejects frames with the CAN-FD flag because VP230 is a
-classic CAN transceiver. CAN-FD Ethernet forwarding will be enabled after the
-transceivers are replaced with CAN-FD parts.
+On Linux, create one SocketCAN virtual interface per channel. Run each
+Cannelloni process in a separate terminal, using the board's Ethernet IP:
+
+```bash
+sudo modprobe vcan
+sudo ip link add vcan0 type vcan
+sudo ip link add vcan1 type vcan
+sudo ip link set vcan0 up
+sudo ip link set vcan1 up
+cannelloni -I vcan0 -R 10.43.12.66 -l 20000 -r 20000
+cannelloni -I vcan1 -R 10.43.12.66 -l 20001 -r 20001
+```
+
+The first valid datagram starts the channel at 500 kbit/s. To initialize a
+receive-only session without transmitting a CAN frame, send a v2 DATA
+datagram with zero frames from the configured host and source port before
+starting Cannelloni. Starting a channel through USB takes ownership of that
+channel until the USB host stops it. UDP packets do not change an active
+USB channel's configuration. The bridge uses bounded queues and UDP does
+not guarantee frame delivery.
+
+Use classic CAN with VP230. Enable the CAN-FD build option only with
+CAN-FD-rated transceivers and matching bus timing. This sets the data phase
+to 2 Mbit/s and uses a CAN-FD-capable SocketCAN interface on Linux.
+
+## Experimental PCAN USB
+
+Build the dual-channel uCAN USB variant with the
+[PCAN USB instructions](experimental/pcan/README.md). The default USB
+build uses gs_usb + CDC-ACM. Ethernet bridge configuration is independent
+of this build option. PCAN USB currently uses a test VID/PID and requires
+host driver matching and hardware validation.
+
+## Update layout
+
+The board uses a 16 MiB flash layout with a 3 MiB factory image and two
+3 MiB OTA slots. Use a full `idf.py flash` on the first upgrade from the old
+partition layout. OTA and USB DFU update workflows are pending.
 
 ## Project layout
 
