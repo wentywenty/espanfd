@@ -1,195 +1,109 @@
-# espanfd
+<h1 align="center">espanfd</h1>
+<p align="center"><strong>Dual-channel CAN-FD gateway for ESP32-S31</strong></p>
+<p align="center">Linux SocketCAN over USB · CAN tunnels over Gigabit Ethernet · Web diagnostics</p>
+<p align="center">
+  <a href="#build-and-flash">Quick start</a> ·
+  <a href="#hardware">Wiring</a> ·
+  <a href="#usb-can-fd">SocketCAN</a> ·
+  <a href="#cannelloni-over-ethernet">Ethernet</a> ·
+  <a href="#validation">Bench results</a>
+</p>
 
-`espanfd` is an ESP32-S31 USB-CAN-FD gateway for the official
-ESP32-S31-Function-CoreBoard-1. It uses Espressif ESP-IDF, TinyUSB, the
-`gs_usb` protocol, and the S31 TWAI-FD controllers.
+**ESP32-S31-Function-CoreBoard-1** · **ESP-IDF 6.3** · **2 independent TWAI-FD channels**
 
-The firmware provides:
+## Data paths
 
-- Two independent CAN-FD channels
-- USB device mode compatible with Linux SocketCAN `gs_usb`
-- Wi-Fi station connection to the RoboParty network with a read-only maintenance page
-- Gigabit Ethernet through the onboard YT8531 PHY
-- DHCP address reporting over the serial log
-- HTTP status endpoint at `/api/status`
+```mermaid
+flowchart LR
+    USB["USB OTG<br/>gs_usb + CDC or experimental uCAN"] <--> S31["ESP32-S31"]
+    ETH["Gigabit Ethernet<br/>Cannelloni / PCAN-Gateway UDP"] <--> S31
+    WEB["Browser<br/>Ethernet or Wi-Fi STA"] --> S31
+    S31 <--> CAN0["CAN0<br/>External transceiver"]
+    S31 <--> CAN1["CAN1<br/>External transceiver"]
+    classDef gateway fill:#155e75,color:#fff,stroke:#22d3ee,stroke-width:2px
+    class S31 gateway
+```
 
-The CAN controllers require external CAN-FD transceivers. The ESP32-S31 pins
-are logic-level TX/RX signals and are not CANH/CANL electrical bus signals.
+| Interface | Host-side entry point |
+| --- | --- |
+| USB, default | `1D50:606F` · Linux `gs_usb` and CDC-ACM |
+| USB, experimental | `CAFE:4031` · dual-channel uCAN with a WinUSB descriptor |
+| Ethernet | UDP v2 Cannelloni on `20000–20001` and PCAN-Gateway UDP on `21000–21001` |
+| Maintenance | Dashboard at `/`, JSON at `/api/status`, and `status` over CDC |
+
+## Validation
+
+| Capability | Bench result |
+| --- | --- |
+| Default USB | Jetson enumerated `can0`, `can1`, and CDC-ACM on one USB data connection |
+| Network and dashboard | Ethernet DHCP and HTTP access verified. Wi-Fi station association and DHCP verified |
+| Cannelloni UDP v2 | Valid datagrams started both channels independently. End-to-end frame exchange with the upstream client remains open |
+| PCAN USB | Linux verified high-speed enumeration, firmware info, driver-load control, 500 kbit/s / 2 Mbit/s listen-only setup on both channels, RX barriers, and clock calibration. Five consecutive runs completed without re-enumeration |
+| PCAN-Gateway UDP | Firmware implementation available. PEAK host interoperability remains open |
+| Physical CAN-FD | External frame exchange with CAN-FD-rated transceivers remains open. The VP230 bench configuration uses classic CAN at 500 kbit/s |
+| Firmware updates | Two OTA slots reserved. Network OTA and USB DFU workflows remain pending |
+
+The USB and network paths have enough bench coverage to wrap up the prototype. Windows driver binding, PCAN-View, and external CAN-FD frame exchange remain open. [Project status](docs/PROJECT_STATUS.md) · [PCAN test notes](experimental/pcan/README.md)
 
 ## Hardware
 
-This project targets the `ESP32-S31-Function-CoreBoard-1` with the onboard
-YT8531 Ethernet PHY.
+| Channel | ESP TX → transceiver TXD | ESP RX ← transceiver RXD |
+| --- | --- | --- |
+| CAN0 | GPIO4 · J2 pin 32 | GPIO43 · J2 pin 17 |
+| CAN1 | GPIO44 · J2 pin 18 | GPIO45 · J2 pin 15 |
 
-| Channel | ESP TX | ESP RX | Board header |
-| --- | ---: | ---: | --- |
-| CAN 0 | GPIO4 | GPIO43 | J2 pin 32 / J2 pin 17 |
-| CAN 1 | GPIO44 | GPIO45 | J2 pin 18 / J2 pin 15 |
+Use one transceiver per channel, share logic ground, and connect CANH and CANL on the transceiver side. Terminate each end of the bus with 120 Ω. Use CAN-FD-rated transceivers for FD traffic. GPIO5 and GPIO6 are reserved for the onboard YT8531 Ethernet PHY.
 
-Connect each channel to its own CAN-FD transceiver. Connect the transceiver
-logic supply and ground according to its datasheet, then connect CANH, CANL,
-and the required bus termination resistors.
+Use **USB Serial/JTAG** for flashing and logs, **USB OTG** for CAN data and CDC maintenance, and **RJ45** for the UDP bridge. [Espressif board guide](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp32-s31-function-coreboard-1/user_guide.html)
 
-The Ethernet PHY uses GPIO5 for MDC and GPIO6 for MDIO. Do not reuse GPIO5 for
-CAN. The board uses RGMII for the YT8531 connection, so the Ethernet pins are
-occupied by the board design.
+## Build and flash
 
-## Prerequisites
-
-- ESP32-S31-Function-CoreBoard-1
-- ESP-IDF 6.3 or newer with the `esp32s31` target tools installed
-- USB cable connected to the board's USB Serial/JTAG port
-- A CAN-FD transceiver for each enabled channel
-
-The repository was built and flashed with Espressif's ESP-IDF master branch
-containing the `esp32s31` target. For a local ESP-IDF checkout:
+Install ESP-IDF 6.3 with `esp32s31` target support. For an ESP-IDF checkout on Windows, run `install.bat esp32s31` from the SDK directory once. Run the following in PowerShell after pointing `export.ps1` to that checkout.
 
 ```powershell
-git clone https://github.com/espressif/esp-idf.git D:\env\esp-idf
-cd D:\env\esp-idf
-cmd /c install.bat esp32s31
+. D:\env\esp-idf\export.ps1
+git clone https://github.com/wentywenty/espanfd.git
+cd espanfd
+idf.py set-target esp32s31
+idf.py build
+idf.py -p COM110 flash monitor
 ```
 
-Activate the environment in each new terminal:
-
-```powershell
-cmd /c D:\env\esp-idf\export.bat
-```
-
-## Build
-
-Clone this repository and select the S31 target:
-
-```powershell
-git clone https://github.com/wentywenty/espanfd.git D:\GitHub\espanfd
-cd D:\GitHub\espanfd
-cmd /c "call D:\env\esp-idf\export.bat && idf.py set-target esp32s31"
-```
-
-Build the firmware:
-
-```powershell
-cmd /c "call D:\env\esp-idf\export.bat && idf.py build"
-```
-
-The application image is generated at `build/usb_twai_adapter.bin`.
-
-## Flash
-
-Replace `COM110` with the port assigned by Windows or Linux:
-
-```powershell
-cmd /c "call D:\env\esp-idf\export.bat && idf.py -p COM110 flash"
-```
-
-To flash and view the serial log in one command:
-
-```powershell
-cmd /c "call D:\env\esp-idf\export.bat && idf.py -p COM110 flash monitor"
-```
-
-The firmware can also be flashed directly with `esptool` using the generated
-`build/flash_args` file:
-
-```powershell
-cd build
-python -m esptool --chip esp32s31 --port COM110 write-flash "@flash_args"
-```
+Replace `COM110` with your board's USB Serial/JTAG port. The application image is at `build/usb_twai_adapter.bin`. Use a full `idf.py flash` when migrating to the 16 MiB partition layout, which contains a 3 MiB factory partition and two 3 MiB OTA slots.
 
 ## USB-CAN-FD
 
-The USB device is a composite device with `gs_usb` and a CDC-ACM maintenance
-port. On Linux, find the CDC port
-port under `/dev/serial/by-id/` or `/dev/ttyACM*`. Open it in a serial
-terminal and send `status` followed by Enter to read the Wi-Fi and Ethernet
-IPv4 addresses and the enable state of CAN0 and CAN1.
-
-The device identifies as the OpenMoko-compatible `gs_usb` device
-`VID:PID 1d50:606f`. On Linux, install the SocketCAN utilities and confirm
-that both channels are present:
-
-```bash
-lsusb
-ip link show
-```
-
-Configure channel 0 for classic CAN:
+After connecting USB OTG to Linux, use `lsusb -d 1d50:606f` and `ip -brief link` to find the device and SocketCAN interfaces. With `can-utils` installed, start with classic CAN.
 
 ```bash
 sudo ip link set can0 up type can bitrate 500000
 candump can0
 ```
 
-Configure channel 0 for CAN-FD with a 500 kbit/s arbitration phase and a
-2 Mbit/s data phase:
-
-```bash
-sudo ip link set can0 up type can bitrate 500000 dbitrate 2000000 fd on
-candump can0
-cansend can0 123##1DEADBEEF
-```
-
-Channel 1 is exposed as `can1` by SocketCAN and uses the same commands:
-
-```bash
-sudo ip link set can1 up type can bitrate 500000 dbitrate 2000000 fd on
-candump can1
-```
-
-Stop the interfaces when finished:
+For CAN-FD, match the bus and transceiver to the 500 kbit/s arbitration and 2 Mbit/s data rates below. Use the same procedure for `can1`.
 
 ```bash
 sudo ip link set can0 down
-sudo ip link set can1 down
+sudo ip link set can0 up type can bitrate 500000 dbitrate 2000000 fd on
+cansend can0 123##1DEADBEEF
 ```
 
-The Linux USB device exposes two SocketCAN interfaces and one CDC maintenance
-port. The CDC port accepts the `status` command and returns the Wi-Fi address,
-Ethernet address, and CAN channel states.
+Open the CDC-ACM port under `/dev/ttyACM*` and send `status` followed by Enter to read both IPv4 addresses and channel states. Run `sudo ip link set can0 down` to stop the channel.
 
-## Web maintenance page
+### Experimental PCAN USB
 
-The firmware connects to an existing Wi-Fi network as a station:
+Select the uCAN USB variant at build time. The independent build directory keeps the default image available.
 
-```text
-SSID: RoboParty
-Password: jujujuju
-Address: DHCP address printed in the serial log
+```powershell
+idf.py -B build-pcan -D SDKCONFIG=build-pcan/sdkconfig -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;experimental/pcan/sdkconfig.defaults' -D IDF_TARGET=esp32s31 build
+idf.py -B build-pcan -D SDKCONFIG=build-pcan/sdkconfig -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;experimental/pcan/sdkconfig.defaults' -p COM110 flash
 ```
 
-The page refreshes the gateway status once per second. The JSON endpoint is:
-
-```text
-http://<wifi-dhcp-address>/api/status
-```
-
-When Wi-Fi connects, the station requests an IPv4 address through DHCP. The
-serial log prints the address in this form:
-
-```text
-Wi-Fi maintenance: http://10.0.0.25/
-```
-
-When an Ethernet cable is connected, the YT8531 interface also requests an
-IPv4 address through DHCP. The serial log prints the address in this form:
-
-```text
-Ethernet maintenance: http://10.0.0.25/
-```
-
-Use that address to open the same maintenance page over the wired network.
+The host client or lab driver needs a match for `CAFE:4031`. [PCAN USB setup and test coverage](experimental/pcan/README.md)
 
 ## Cannelloni over Ethernet
 
-Set the Linux host's IPv4 address under **espanfd Cannelloni** in
-`idf.py menuconfig` and rebuild. An empty peer address disables the bridge.
-UDP v2 uses the same local and remote port for each channel: CAN0 uses
-`20000` and CAN1 uses `20001`. The bridge is bound to the wired interface
-and accepts packets from the configured address and matching source port.
-It replaces the experimental UDP `3333` protocol.
-
-On Linux, create one SocketCAN virtual interface per channel. Run each
-Cannelloni process in a separate terminal, using the board's Ethernet IP:
+In `idf.py menuconfig`, open **espanfd Ethernet CAN**, set the host IPv4 address under **Peer IPv4 address**, and rebuild. Leave it empty to disable Cannelloni. The bridge checks the configured peer IP and source port on Ethernet.
 
 ```bash
 sudo modprobe vcan
@@ -197,48 +111,38 @@ sudo ip link add vcan0 type vcan
 sudo ip link add vcan1 type vcan
 sudo ip link set vcan0 up
 sudo ip link set vcan1 up
-cannelloni -I vcan0 -R 10.43.12.66 -l 20000 -r 20000
-cannelloni -I vcan1 -R 10.43.12.66 -l 20001 -r 20001
 ```
 
-The first valid datagram starts the channel at 500 kbit/s. To initialize a
-receive-only session without transmitting a CAN frame, send a v2 DATA
-datagram with zero frames from the configured host and source port before
-starting Cannelloni. Starting a channel through USB takes ownership of that
-channel until the USB host stops it. UDP packets do not change an active
-USB channel's configuration. The bridge uses bounded queues and UDP does
-not guarantee frame delivery.
+Set `BOARD_IP` to the board's Ethernet DHCP address. Run one client per channel in separate terminals. [Cannelloni upstream](https://github.com/mguentner/cannelloni)
 
-Use classic CAN with VP230. Enable the CAN-FD build option only with
-CAN-FD-rated transceivers and matching bus timing. This sets the data phase
-to 2 Mbit/s and uses a CAN-FD-capable SocketCAN interface on Linux.
+```bash
+cannelloni -I vcan0 -R "$BOARD_IP" -l 20000 -r 20000
+cannelloni -I vcan1 -R "$BOARD_IP" -l 20001 -r 20001
+```
 
-## Experimental PCAN USB
+For **PCAN-Gateway UDP**, set its separate peer IPv4 address and use ports `21000` for CAN0 and `21001` for CAN1. The implementation uses UDP data frames without a gateway handshake or CRC.
 
-Build the dual-channel uCAN USB variant with the
-[PCAN USB instructions](experimental/pcan/README.md). The default USB
-build uses gs_usb + CDC-ACM. Ethernet bridge configuration is independent
-of this build option. PCAN USB currently uses a test VID/PID and requires
-host driver matching and hardware validation.
+The first valid incoming datagram starts a network-owned channel at 500 kbit/s. For a receive-only Cannelloni session, send a v2 DATA datagram with zero frames from the configured peer and source port. USB can take ownership per channel. Stop that USB channel before starting it from Ethernet. Enable the Ethernet CAN-FD option only for a matching bus and CAN-FD-rated transceivers.
 
-## Update layout
+## Web maintenance page
 
-The board uses a 16 MiB flash layout with a 3 MiB factory image and two
-3 MiB OTA slots. Use a full `idf.py flash` on the first upgrade from the old
-partition layout. OTA and USB DFU update workflows are pending.
+The board joins the configured Wi-Fi network in station mode. Ethernet and Wi-Fi obtain separate DHCP addresses. Look for `Wi-Fi maintenance:` or `Ethernet maintenance:` in the serial log, then open the printed URL. The dashboard refreshes once per second.
+
+```bash
+curl "http://${BOARD_IP}/api/status"
+```
 
 ## Project layout
 
 | Path | Purpose |
 | --- | --- |
-| `main/gs_usb.c` | USB control requests and multi-channel frame parsing |
-| `main/candlelight_twai.c` | Two TWAI-FD controller instances and USB replies |
-| `main/ethernet.c` | YT8531 RGMII and DHCP setup |
-| `main/web_server.c` | Wi-Fi station and HTTP maintenance page |
-| `sdkconfig.defaults` | ESP-IDF project defaults |
+| [main/gs_usb.c](main/gs_usb.c) | Default USB protocol and CDC maintenance |
+| [main/pcan_usb.c](main/pcan_usb.c) | Experimental uCAN device, endpoints, and host requests |
+| [main/candlelight_twai.c](main/candlelight_twai.c) | Two TWAI-FD controllers, frame queues, and channel ownership |
+| [main/ethernet_bridge.c](main/ethernet_bridge.c) | Cannelloni and PCAN-Gateway UDP |
+| [main/web_server.c](main/web_server.c) · [main/dashboard.html](main/dashboard.html) | Wi-Fi station, status API, and dashboard |
+| [sdkconfig.defaults](sdkconfig.defaults) · [partitions.csv](partitions.csv) | Build defaults and 16 MiB flash layout |
 
 ## License
 
-The firmware code follows the Apache-2.0 licensing used by the Espressif
-source example on which the USB-CAN-FD implementation is based.
-
+The firmware code follows the Apache-2.0 licensing used by the Espressif source example on which the USB-CAN-FD implementation is based.
