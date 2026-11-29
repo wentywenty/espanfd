@@ -9,7 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: gcc -std=c11 -Wall -Wextra -Werror -Imain experimental/pcan/ucan.c experimental/pcan/test_ucan.c -o /tmp/test_ucan && /tmp/test_ucan
-      - uses: espressif/install-action@v1
+      - uses: espressif/install-esp-idf-action@v1
         with:
           version: v6.3.0
           targets: esp32s31

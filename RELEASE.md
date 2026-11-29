@@ -1,13 +1,13 @@
 # Release Process
 
-The firmware version is defined in main/version.h. Use semantic version tags such as v0.4.0.
+The firmware version is defined in main/version.h. Use semantic version tags such as v0.4.1.
 
 Every pull request and push to main runs the host uCAN test and builds both USB images with ESP-IDF 6.3 for esp32s31.
 
 Release command:
 
-    git tag -a v0.4.0 -m "espanfd v0.4.0"
-    git push origin main v0.4.0
+    git tag -a v0.4.1 -m "espanfd v0.4.1"
+    git push origin main v0.4.1
 
 The tag workflow publishes both binaries and SHA256SUMS as a GitHub Release. Release assets are not flashed automatically.
 
