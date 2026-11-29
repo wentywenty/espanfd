@@ -1,0 +1,26 @@
+name: Release
+on:
+  push:
+    tags: ["v*.*.*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: espressif/install-action@v1
+        with:
+          version: v6.3.0
+          targets: esp32s31
+      - run: |
+          idf.py -B build -D IDF_TARGET=esp32s31 build
+          idf.py -B build-pcan -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;experimental/pcan/sdkconfig.defaults" -D IDF_TARGET=esp32s31 build
+          mkdir release
+          cp build/usb_twai_adapter.bin release/espanfd-gsusb.bin
+          cp build-pcan/usb_twai_adapter.bin release/espanfd-pcan.bin
+          sha256sum release/* > release/SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release/*

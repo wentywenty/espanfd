@@ -1,0 +1,5 @@
+#pragma once
+
+#define ESPANFD_VERSION_STRING "0.4.0"
+#define ESPANFD_VERSION_CODE 400
+

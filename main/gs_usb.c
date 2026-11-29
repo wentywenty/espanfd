@@ -14,6 +14,7 @@
 #include "tinyusb_cdc_acm.h"
 #include "usb_dfu.h"
 #include "esp_netif.h"
+#include "identity.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -69,7 +70,7 @@ static const char *s_string_desc[] = {
     (const char[]){ 0x09, 0x04 },           // 0: English (0x0409)
     "Espressif System (SH).",               // 1: Manufacturer
     "TWAI based CandleLight CANFD",         // 2: Product
-    "260715",                               // 3: Serial
+    NULL,                                    // 3: Serial, filled from eFuse MAC
     "espanfd Maintenance",                   // 4: CDC
     "espanfd Firmware Update",               // 5: DFU
 };
@@ -360,6 +361,9 @@ static void maintenance_rx(int itf, cdcacm_event_t *event)
 
 esp_err_t candlelight_init_usb(void)
 {
+    static char serial[24];
+    espanfd_identity_serial(serial, sizeof(serial));
+    s_string_desc[3] = serial;
     tinyusb_config_t tusb_cfg = TINYUSB_DEFAULT_CONFIG(espanfd_dfu_usb_event);
     tusb_cfg.phy.skip_setup = false;
     tusb_cfg.phy.self_powered = false;

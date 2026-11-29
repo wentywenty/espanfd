@@ -10,9 +10,10 @@
 #include "esp_twai.h"
 #include "esp_twai_onchip.h"
 #include "gs_usb.h"
+#include "version.h"
 
 #define CANDLELIGHT_TAG "candlelight_twai"
-#define GS_DEVICE_SW_VERSION 260715
+#define GS_DEVICE_SW_VERSION ESPANFD_VERSION_CODE
 #define GS_DEVICE_HW_VERSION 1
 #define GS_DEVICE_CHANNEL_COUNT 2
 #define ITF_NUM_VENDOR 0

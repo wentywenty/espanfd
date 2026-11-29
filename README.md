@@ -189,6 +189,10 @@ if the saved configuration predates the upgrade support.
 | [main/ethernet_bridge.c](main/ethernet_bridge.c) | Cannelloni and PCAN-Gateway UDP |
 | [main/web_server.c](main/web_server.c) · [main/dashboard.html](main/dashboard.html) | Wi-Fi station, status API, and dashboard |
 | [sdkconfig.defaults](sdkconfig.defaults) · [partitions.csv](partitions.csv) | Build defaults and 16 MiB flash layout |
+| .github/workflows/ci.yml | Pull request and main-branch CI |
+| .github/workflows/release.yml | Tag-triggered GitHub Release packaging |
+| main/version.h and main/identity.c | Firmware version and eFuse-derived USB SN |
+| RELEASE.md | Versioning, CI, release, and serial-number procedure |
 
 ## License
 

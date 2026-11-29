@@ -2,6 +2,7 @@
 #include "pcan_usb.h"
 #include "ucan.h"
 #include "usb_dfu.h"
+#include "identity.h"
 
 #include <string.h>
 #include "device/usbd_pvt.h"
@@ -77,7 +78,7 @@ static const tusb_desc_device_t device = {
 };
 
 static const char *strings[] = {
-    (const char[]){0x09, 0x04}, "espanfd", "espanfd uCAN", "espanfd Firmware Update",
+    (const char[]){0x09, 0x04}, "espanfd", "espanfd uCAN", NULL, "espanfd Firmware Update",
 };
 
 static const uint8_t bos_descriptor[] = {
@@ -446,6 +447,9 @@ usbd_class_driver_t const *usbd_app_driver_get_cb(uint8_t *count)
 
 esp_err_t candlelight_init_usb(void)
 {
+    static char serial[24];
+    espanfd_identity_serial(serial, sizeof(serial));
+    strings[3] = serial;
     uint32_t clock = 0;
     esp_err_t err = esp_clk_tree_src_get_freq_hz(TWAI_CLK_SRC_DEFAULT,
                                                ESP_CLK_TREE_SRC_FREQ_PRECISION_CACHED, &clock);

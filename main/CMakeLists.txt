@@ -7,6 +7,7 @@ endif()
 idf_component_register(
     SRCS "candlelight_main.c"
          "candlelight_twai.c"
+         "identity.c"
          "firmware_update.c"
          "usb_dfu.c"
          ${usb_sources}
