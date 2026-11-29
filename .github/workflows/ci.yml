@@ -11,7 +11,7 @@ jobs:
       - run: gcc -std=c11 -Wall -Wextra -Werror -Imain experimental/pcan/ucan.c experimental/pcan/test_ucan.c -o /tmp/test_ucan && /tmp/test_ucan
       - uses: espressif/install-esp-idf-action@v1
         with:
-          version: v6.3.0
+          version: master
           targets: esp32s31
       - run: idf.py -B build -D IDF_TARGET=esp32s31 build
       - run: idf.py -B build-pcan -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;experimental/pcan/sdkconfig.defaults" -D IDF_TARGET=esp32s31 build

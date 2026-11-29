@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: espressif/install-esp-idf-action@v1
         with:
-          version: v6.3.0
+          version: master
           targets: esp32s31
       - run: |
           idf.py -B build -D IDF_TARGET=esp32s31 build
