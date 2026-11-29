@@ -37,13 +37,22 @@ flowchart LR
 | --- | --- |
 | Default USB | Jetson enumerated `can0`, `can1`, and CDC-ACM on one USB data connection |
 | Network and dashboard | Ethernet DHCP and HTTP access verified. Wi-Fi station association and DHCP verified |
-| Cannelloni UDP v2 | Valid datagrams started both channels independently. End-to-end frame exchange with the upstream client remains open |
+| Cannelloni UDP v2 | Upstream Cannelloni 2.1.3 transferred 200 64-byte CAN-FD frames in each direction over Ethernet and the wired CAN bench, with all payloads matching |
 | PCAN USB | Linux verified high-speed enumeration, firmware info, driver-load control, 500 kbit/s / 2 Mbit/s listen-only setup on both channels, RX barriers, and clock calibration. Five consecutive runs completed without re-enumeration |
-| PCAN-Gateway UDP | Firmware implementation available. PEAK host interoperability remains open |
-| Physical CAN-FD | External frame exchange with CAN-FD-rated transceivers remains open. The VP230 bench configuration uses classic CAN at 500 kbit/s |
+| PCAN-Gateway UDP | A protocol test client transferred 100 classic CAN and 100 CAN-FD/BRS frames in each direction. PEAK Virtual PCAN-Gateway interoperability remains open |
+| Physical CAN-FD | The two bench channels exchanged 30,000 64-byte FD frames at 500 kbit/s / 2 Mbit/s with no loss or duplicates. Qualification with confirmed CAN-FD-rated transceivers and independent buses remains open |
 | Firmware updates | USB DFU verified in both USB builds. Ethernet and Wi-Fi OTA verified slot switching, and first-boot rollback was tested on hardware |
 
-The USB and network paths have enough bench coverage to wrap up the prototype. Windows driver binding, PCAN-View, and external CAN-FD frame exchange remain open. [Project status](docs/PROJECT_STATUS.md) · [PCAN test notes](experimental/pcan/README.md)
+The USB and network paths have enough bench coverage to wrap up the prototype. Windows driver binding, PCAN-View, and independent CAN-FD bus load tests remain open. [Project status](docs/PROJECT_STATUS.md) · [PCAN test notes](experimental/pcan/README.md)
+
+### Release status
+
+The ESP32-S31 prototype is ready for controlled bench use. The default
+firmware, experimental PCAN USB firmware, USB DFU, Ethernet OTA, Wi-Fi OTA,
+Cannelloni, PCAN-Gateway UDP, dual-channel CAN-FD traffic, mixed classic/FD
+operation, and malformed-packet handling have been exercised. Production
+release still requires a Windows PCAN-View check, an official PEAK client
+check, and independent CAN-FD bus hardware.
 
 ## Hardware
 

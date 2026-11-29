@@ -116,6 +116,16 @@ typedef struct {
 } usb_reply_t;
 
 static QueueHandle_t usb_replies;
+#ifndef CONFIG_ESPANFD_USB_PCAN
+static SemaphoreHandle_t usb_tx_ready;
+
+void tud_vendor_tx_cb(uint8_t itf, uint32_t sent_bytes)
+{
+    if (itf == ITF_NUM_VENDOR) {
+        xSemaphoreGive(usb_tx_ready);
+    }
+}
+#endif
 static SemaphoreHandle_t diagnostics_lock;
 static SemaphoreHandle_t control_lock;
 static const uint8_t dlc_lengths[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64};
@@ -198,7 +208,8 @@ static void usb_reply_task(void *arg)
                 tud_vendor_n_write_flush(ITF_NUM_VENDOR);
                 break;
             }
-            vTaskDelay(1);
+            /* Wake on USB completion, with a timeout to recheck channel lifecycle. */
+            xSemaphoreTake(usb_tx_ready, pdMS_TO_TICKS(50));
         }
 #endif
     }
@@ -221,7 +232,19 @@ esp_err_t candlelight_twai_init(void)
         vSemaphoreDelete(control_lock);
         return ESP_ERR_NO_MEM;
     }
+#ifndef CONFIG_ESPANFD_USB_PCAN
+    usb_tx_ready = xSemaphoreCreateBinary();
+    if (!usb_tx_ready) {
+        vQueueDelete(usb_replies);
+        vSemaphoreDelete(diagnostics_lock);
+        vSemaphoreDelete(control_lock);
+        return ESP_ERR_NO_MEM;
+    }
+#endif
     if (xTaskCreate(usb_reply_task, "can_usb_reply", 4096, NULL, 5, NULL) != pdPASS) {
+#ifndef CONFIG_ESPANFD_USB_PCAN
+        vSemaphoreDelete(usb_tx_ready);
+#endif
         vQueueDelete(usb_replies);
         vSemaphoreDelete(diagnostics_lock);
         vSemaphoreDelete(control_lock);
@@ -323,6 +346,7 @@ esp_err_t candlelight_twai_init_and_start(adapter_ctx_t *ctx)
         .tx_queue_depth = TX_SLOTS,
         .fail_retry_cnt = (ctx->requested_mode.flags & GS_CAN_MODE_ONE_SHOT) ? 0 : -1,
         .flags = {
+            .enable_self_test = !!(ctx->requested_mode.flags & GS_CAN_MODE_LOOP_BACK),
             .enable_loopback = !!(ctx->requested_mode.flags & GS_CAN_MODE_LOOP_BACK),
             .enable_listen_only = !!(ctx->requested_mode.flags & GS_CAN_MODE_LISTEN_ONLY),
         },
